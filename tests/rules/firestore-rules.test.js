@@ -1130,7 +1130,7 @@ describe("shared navigation items", () => {
 
   // Known limit #751: the tier session check pushes this save past the 1000-expression
   // rules limit. Remove it.fails when #751 lands.
-  it.fails("lets an owner save ten links with ten shared ids", async () => {
+  it("lets an owner save ten links with ten shared ids", async () => {
     const links = Array.from({ length: 10 }, (_, index) => item({
       id: `custom:link-${index}`,
       icon: "external-link",

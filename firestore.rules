@@ -296,36 +296,41 @@ service cloud.firestore {
         (isOwner(userId) && request.resource.data.email == request.auth.token.email);
     }
 
-    function navigationEntriesFor(item) {
-      return item.kind == 'section' ? [item].concat(item.links) : [item];
+    // A section holds at most nine links (functions/lib/navigation-preferences.js). Links past
+    // the ninth stay in the list as they are, so the ten-entry check still counts and refuses them.
+    function navigationLinkIds(links) {
+      let count = links.size();
+      return count == 0 ? [] : [links[0].id].concat(
+        count == 1 ? [] : [links[1].id].concat(
+        count == 2 ? [] : [links[2].id].concat(
+        count == 3 ? [] : [links[3].id].concat(
+        count == 4 ? [] : [links[4].id].concat(
+        count == 5 ? [] : [links[5].id].concat(
+        count == 6 ? [] : [links[6].id].concat(
+        count == 7 ? [] : [links[7].id].concat(
+        count == 8 ? [] : [links[8].id].concat(count == 9 ? [] : links[9:count])))))))));
     }
 
-    function navigationEntries(items) {
+    // An empty section skips the link pass, so it costs about as much as a link.
+    function navigationItemIds(item) {
+      return item.kind != 'section' || item.links == [] ? [item.id] : [item.id].concat(navigationLinkIds(item.links));
+    }
+
+    // Custom items map straight to their entry ids in one pass (#751). Each evaluated expression
+    // counts toward the rules limit of 1000 per request, and a tier session check with ten links
+    // and ten shared ids passed that limit when items were first flattened to entries.
+    function navigationEntryIds(items) {
       let count = items.size();
-      return count == 0 ? [] : navigationEntriesFor(items[0]).concat(
-        count == 1 ? [] : navigationEntriesFor(items[1]).concat(
-        count == 2 ? [] : navigationEntriesFor(items[2]).concat(
-        count == 3 ? [] : navigationEntriesFor(items[3]).concat(
-        count == 4 ? [] : navigationEntriesFor(items[4]).concat(
-        count == 5 ? [] : navigationEntriesFor(items[5]).concat(
-        count == 6 ? [] : navigationEntriesFor(items[6]).concat(
-        count == 7 ? [] : navigationEntriesFor(items[7]).concat(
-        count == 8 ? [] : navigationEntriesFor(items[8]).concat(
-        count == 9 ? [] : navigationEntriesFor(items[9]))))))))));
-    }
-
-    function navigationEntryIds(entries) {
-      let count = entries.size();
-      return count == 0 ? [] : [entries[0].id].concat(
-        count == 1 ? [] : [entries[1].id].concat(
-        count == 2 ? [] : [entries[2].id].concat(
-        count == 3 ? [] : [entries[3].id].concat(
-        count == 4 ? [] : [entries[4].id].concat(
-        count == 5 ? [] : [entries[5].id].concat(
-        count == 6 ? [] : [entries[6].id].concat(
-        count == 7 ? [] : [entries[7].id].concat(
-        count == 8 ? [] : [entries[8].id].concat(
-        count == 9 ? [] : [entries[9].id])))))))));
+      return count == 0 ? [] : navigationItemIds(items[0]).concat(
+        count == 1 ? [] : navigationItemIds(items[1]).concat(
+        count == 2 ? [] : navigationItemIds(items[2]).concat(
+        count == 3 ? [] : navigationItemIds(items[3]).concat(
+        count == 4 ? [] : navigationItemIds(items[4]).concat(
+        count == 5 ? [] : navigationItemIds(items[5]).concat(
+        count == 6 ? [] : navigationItemIds(items[6]).concat(
+        count == 7 ? [] : navigationItemIds(items[7]).concat(
+        count == 8 ? [] : navigationItemIds(items[8]).concat(
+        count == 9 ? [] : navigationItemIds(items[9]))))))))));
     }
 
     function validSharedIds(data) {
@@ -342,27 +347,24 @@ service cloud.firestore {
     }
 
     function validNavigationArrangement(data, custom) {
-      let entries = navigationEntries(custom);
-      let ids = navigationEntryIds(entries);
+      let ids = navigationEntryIds(custom);
       let allowedIds = ids.concat([
         'home', 'pages', 'posts', 'library', 'media', 'editorial-queue', 'cuez-storydesk', 'activity',
         'live-production', 'resources', 'staff-profiles', 'staff-access', 'analytics',
         'reports', 'admin-settings', 'around-nj'
       ]);
       let shareIds = data.keys().hasAny(['shared']) && data.shared is list ? data.shared : [];
-      let limit = allowedIds.size() + shareIds.size();
       // Membership stays on the personal id list unless this write adopts shares.
       // removeAll keeps that heavier list out of the shared check's expression budget.
       let known = shareIds.size() == 0
         ? data.order.hasOnly(allowedIds) && data.hidden.hasOnly(allowedIds)
         : data.order.removeAll(allowedIds).hasOnly(shareIds) && data.hidden.removeAll(allowedIds).hasOnly(shareIds);
-      return entries.size() > 10 ? false :
-        (data.order.size() <= limit && data.hidden.size() <= limit)
-          ? data.order.toSet().size() == data.order.size() &&
-            data.hidden.toSet().size() == data.hidden.size() &&
-            known &&
-            ids.toSet().size() == entries.size()
-          : false;
+      // Distinct known ids also bound order and hidden to the known id count.
+      return ids.size() > 10 ? false :
+        data.order.toSet().size() == data.order.size() &&
+        data.hidden.toSet().size() == data.hidden.size() &&
+        known &&
+        ids.toSet().size() == ids.size();
     }
 
     function validNavigationPreferences(data, stored) {
